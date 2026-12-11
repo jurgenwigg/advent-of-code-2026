@@ -1,51 +1,86 @@
+import operator
+import os
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-def if_exec(acc, cond):
-    x, instr, y = cond.split()
-    if x == 'acc':
-        x = acc
-        y = int(y)
-    if y == 'acc':
-        y = acc
-        x = int(x)
-    if instr == "<":
-        return bool(x < y)
-    if instr == ">":
-        return bool(x > y)
+OPS = {
+    '+': operator.add,
+    '-': operator.sub,
+    '<': operator.lt,
+    '>': operator.gt,
+}
 
-def get_acc(acc, instr):
-    x, instr, y = instr.split()
-    if x == 'acc':
-        x = acc
-        y = int(y)
-    if y == 'acc':
-        y = acc
-        x = int(x)
-    if instr == "+":
-        return x + y
-    if instr == "-":
-        return x - y
+LOW, HIGH = -6239292, 6239292
 
-def solve_first_part(task_input, acc=2026):
-    for line in task_input:
-        if len(elems:=line.split(' = ')[-1].split(' if ')) == 2:
-            instr, cond = elems
-            if if_exec(acc, cond):
-                acc = get_acc(acc, instr)
+
+def parse_expr(text):
+    """Parse 'x op y' once. Each side is either 'acc' or an int."""
+    x, op, y = text.split()
+    return (
+        x == 'acc', None if x == 'acc' else int(x),
+        OPS[op],
+        y == 'acc', None if y == 'acc' else int(y),
+    )
+
+
+def evaluate(acc, expr):
+    x_is_acc, x, op, y_is_acc, y = expr
+    return op(acc if x_is_acc else x, acc if y_is_acc else y)
+
+
+def parse_program(lines):
+    program = []
+    for line in lines:
+        parts = line.split(' = ')[-1].split(' if ')
+        if len(parts) == 2:
+            program.append((parse_expr(parts[0]), parse_expr(parts[1])))
         else:
-            instr = line.split(' = ')[-1]
-            acc = get_acc(acc, instr)
-        if acc == 2026:
-            print(f"ping")
+            program.append((parse_expr(parts[0]), None))
+    return program
+
+
+def run(program, acc):
+    for instr, cond in program:
+        if cond is None or evaluate(acc, cond):
+            acc = evaluate(acc, instr)
     return acc
 
-def solve_second_part(task_input):
-    ids = 0
-    for n in range(-6239292,6239292):
-        if solve_first_part(task_input, acc=n) == 2026:
-            ids += 1
-            print(f"{n=}")
-    return ids
+
+def solve_first_part(task_input, acc=2026):
+    return run(parse_program(task_input), acc)
+
+
+# --- Part 2, parallel ---
+
+_PROGRAM = None  # set once per worker process
+
+
+def _init_worker(lines):
+    global _PROGRAM
+    _PROGRAM = parse_program(lines)
+
+
+def _count_chunk(bounds):
+    lo, hi = bounds
+    program = _PROGRAM
+    return sum(1 for n in range(lo, hi) if run(program, n) == 2026)
+
+
+def solve_second_part(task_input, workers=None):
+    workers = workers or os.cpu_count() or 12
+    # More chunks than workers keeps the cores busy if some chunks finish early.
+    n_chunks = workers * 8
+    total = HIGH - LOW
+    step = -(-total // n_chunks)  # ceiling division
+    bounds = [(lo, min(lo + step, HIGH)) for lo in range(LOW, HIGH, step)]
+
+    with ProcessPoolExecutor(
+        max_workers=workers,
+        initializer=_init_worker,
+        initargs=(task_input,),
+    ) as ex:
+        return sum(ex.map(_count_chunk, bounds))
+
 
 if __name__ == "__main__":
     DAY = Path(__file__).stem
